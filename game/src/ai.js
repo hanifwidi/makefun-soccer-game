@@ -96,7 +96,9 @@ export function decidePlayer(player, world, rng) {
     // With the ball: shoot if in range, pass if pressed, else dribble at goal.
     const nearestFoe = nearestFoeTo(player, world);
     const pressed = nearestFoe && dist(player.x, player.y, nearestFoe.x, nearestFoe.y) < 52;
-    if (distToGoal < SHOT_RANGE && Math.abs(angleTo(player.x, player.y, myGoal.x, myGoal.y) - player.facing) < 1.4) {
+    const aimAngle = angleTo(player.x, player.y, myGoal.x, myGoal.y);
+    const facingGoal = Math.cos(aimAngle - player.facing) > Math.cos(1.4);
+    if (distToGoal < SHOT_RANGE && facingGoal) {
       intent.shoot = true;
       intent.shootAimY = PITCH.height / 2 + (rng() < 0.5 ? -1 : 1) * range(rng, 30, 62);
       return intent;

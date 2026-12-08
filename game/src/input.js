@@ -7,12 +7,13 @@ export class Input {
     this.pressed = new Set(); // keys pressed since the last frame was consumed
     this.mouseX = 0;
     this.mouseY = 0;
+    this.pointerReady = false;
     this.mouseClicked = false; // a click since the last frame was consumed
     this.mouseDown = false;
     this.canvas = canvas;
 
     window.addEventListener('keydown', (event) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(event.key)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Tab'].includes(event.key)) {
         event.preventDefault();
       }
       if (!event.repeat) this.pressed.add(event.key.toLowerCase());
@@ -21,15 +22,20 @@ export class Input {
     window.addEventListener('keyup', (event) => {
       this.keys.delete(event.key.toLowerCase());
     });
-    canvas.addEventListener('pointermove', (event) => {
-      const rect = canvas.getBoundingClientRect();
-      this.mouseX = event.clientX - rect.left;
-      this.mouseY = event.clientY - rect.top;
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.consumeFrame();
+      this.mouseDown = false;
     });
-    canvas.addEventListener('pointerdown', (event) => {
+    const readPointer = (event) => {
       const rect = canvas.getBoundingClientRect();
       this.mouseX = event.clientX - rect.left;
       this.mouseY = event.clientY - rect.top;
+      this.pointerReady = true;
+    };
+    canvas.addEventListener('pointermove', readPointer);
+    canvas.addEventListener('pointerdown', (event) => {
+      readPointer(event);
       this.mouseDown = true;
       this.mouseClicked = true;
     });

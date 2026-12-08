@@ -3,7 +3,7 @@
 // Checks, in order:
 //   1. main.ts runs twice into two directories and the outputs are byte-identical.
 //   2. dossier.json exists and is within the 1.5 MiB cap.
-//   3. Every screenshot is a PNG or JPEG, 1280x480 at most, and under 256 KiB.
+//   3. Four JPEG screenshots are exactly 1280x480 and at most 256 KiB each.
 //   4. The game self-test (?selftest=1) passes in headless Chrome.
 //   5. No console errors on a plain load (title screen).
 //
@@ -14,7 +14,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const CHROME = '/home/hatch/.cache/puppeteer/chrome-headless-shell/linux-158.0.8127.88/chrome-headless-shell-linux64/chrome-headless-shell';
+const CHROME = process.env.CHROME_BIN ?? '/home/hatch/.cache/puppeteer/chrome-headless-shell/linux-158.0.8127.88/chrome-headless-shell-linux64/chrome-headless-shell';
 const ROOT = new URL('.', import.meta.url).pathname;
 const PORT = 8123;
 const BASE = `http://localhost:${PORT}`;
@@ -53,7 +53,8 @@ check('dossier.json within 1.5 MiB', dossier.size <= 1572864, `${dossier.size} b
 // 3. Screenshot gates.
 const shotsDir = join(ROOT, 'screenshots');
 const shots = readdirSync(shotsDir).filter((n) => !n.startsWith('.')).sort();
-check('3 or 4 screenshots', shots.length >= 3 && shots.length <= 4, shots.join(', '));
+const expectedShots = JSON.parse(readFileSync(join(ROOT, 'shots.json'), 'utf8')).map((shot) => shot.name).sort();
+check('four registered screenshots', shots.length === 4 && shots.join() === expectedShots.join(), shots.join(', '));
 function jpegSize(buf) {
   // Walk JPEG markers to the SOF0/SOF2 frame header for width/height.
   let i = 2;
@@ -68,17 +69,13 @@ function jpegSize(buf) {
   }
   return null;
 }
-function pngSize(buf) {
-  return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
-}
 for (const name of shots) {
   const path = join(shotsDir, name);
   const buf = readFileSync(path);
   const size = statSync(path).size;
   const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
-  const isPng = buf[0] === 0x89 && buf[1] === 0x50;
-  const dims = isJpeg ? jpegSize(buf) : isPng ? pngSize(buf) : null;
-  const ok = (isJpeg || isPng) && size <= 262144 && dims && Math.max(dims.w, dims.h) <= 1280 && Math.min(dims.w, dims.h) >= 480;
+  const dims = isJpeg ? jpegSize(buf) : null;
+  const ok = size <= 262144 && dims?.w === 1280 && dims.h === 480;
   check(`screenshot ${name}`, !!ok, `${dims ? `${dims.w}x${dims.h}` : 'unreadable'}, ${size} bytes`);
 }
 

@@ -1,6 +1,4 @@
-// Sunset Strikers — boot, game loop, and the headless self-test.
-// Opens game/index.html in desktop Chrome and plays offline: no network
-// requests, no build step, just this module and its siblings under src/.
+// Sunset Strikers: browser boot, controls and the headless self-test.
 import { GAME_NAME } from './config.js';
 import { SoundBank } from './audio.js';
 import { Input } from './input.js';
@@ -17,6 +15,7 @@ const input = new Input(canvas);
 
 let layout = computeLayout(window.innerWidth, window.innerHeight);
 let paused = false;
+let matchSeed = 20261207;
 
 function resize() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -27,12 +26,10 @@ function resize() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   layout = computeLayout(window.innerWidth, window.innerHeight);
 }
-window.addEventListener('resize', resize);
-resize();
 
 // The world, wired to real sounds. The sound hooks are no-ops until the
 // first user gesture lets the browser open an audio context.
-const world = createWorld(20261207);
+const world = createWorld(matchSeed);
 world.soundPass = () => sounds.pass();
 world.soundKick = (power) => sounds.kick(power);
 world.soundGoal = () => sounds.goalCheer();
@@ -55,6 +52,16 @@ if (shotName) {
 // Exposed for debugging and headless probes; the game never reads it.
 window.__world = world;
 
+function renderFrame() {
+  draw(ctx, layout, world, paused);
+}
+
+window.addEventListener('resize', () => {
+  resize();
+  renderFrame();
+});
+resize();
+
 function announce(text) {
   if (statusEl) statusEl.textContent = text;
 }
@@ -72,7 +79,9 @@ function startMatch() {
 
 function restartMatch() {
   sounds.ensure();
-  const fresh = createWorld(20261207 + Math.floor(Math.random() * 1000));
+  matchSeed += 1;
+  const fresh = createWorld(matchSeed);
+  paused = false;
   fresh.soundPass = world.soundPass;
   fresh.soundKick = world.soundKick;
   fresh.soundGoal = world.soundGoal;
@@ -84,6 +93,7 @@ function restartMatch() {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (shotName || event.repeat) return;
   const key = event.key.toLowerCase();
   if (key === 'enter' && (world.screen === SCREEN_TITLE || world.screen === SCREEN_END)) {
     if (world.screen === SCREEN_TITLE) startMatch();
@@ -99,27 +109,27 @@ window.addEventListener('keydown', (event) => {
   }
 });
 canvas.addEventListener('pointerdown', () => {
+  if (shotName) return;
   sounds.ensure();
   if (world.screen === SCREEN_TITLE) startMatch();
   else if (world.screen === SCREEN_END) restartMatch();
 });
 
-// Fixed-step loop with a clamped frame delta, so a slow frame never jumps
-// the physics. One frame is drawn synchronously first, so the game is
-// never a blank canvas while the first animation frame is pending.
+// Live input uses a clamped frame delta. Capture pages render a fixed
+// simulation frame synchronously and redraw it only when resized.
 let last = performance.now();
-draw(ctx, layout, world, performance.now() / 1000, paused);
+renderFrame();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!shotName && !paused) {
     updateWorld(world, input, dt, layout);
   }
-  draw(ctx, layout, world, now / 1000, paused);
+  renderFrame();
   input.consumeFrame();
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+if (!shotName) requestAnimationFrame(frame);
 
 // Headless self-test (?selftest=1): simulate a full match with the AI
 // driving both teams, then report PASS/FAIL in the document title and the
@@ -143,7 +153,7 @@ function runSelfTest() {
     const step = 1 / 60;
     let nanFound = false;
     let outOfBounds = false;
-    for (let i = 0; i < Math.round(150 / step); i += 1) {
+    for (let i = 0; i < Math.round(210 / step); i += 1) {
       updateWorld(testWorld, null, step, null);
       for (const p of testWorld.players) {
         if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) nanFound = true;
@@ -164,7 +174,8 @@ function runSelfTest() {
     for (const name of ['kickoff', 'attack', 'goal', 'end']) {
       try {
         const scene = buildShotScene(name, 1);
-        if (!scene || !scene.players || scene.players.length !== 10) scenesOk = false;
+        if (scene.capture !== name || scene.players.length !== 10) scenesOk = false;
+        if (name === 'attack' && scene.lastAction?.type !== 'shot') scenesOk = false;
       } catch {
         scenesOk = false;
       }

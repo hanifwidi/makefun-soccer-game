@@ -153,7 +153,7 @@ export function touchBall(player, ball, dt, rng) {
     ball.vx -= 2 * dot * nx;
     ball.vy -= 2 * dot * ny;
   }
-  const scatter = (rng ? rng() : Math.random()) * 0.5 - 0.25;
+  const scatter = (rng ? rng() : 0.5) * 0.5 - 0.25;
   const cos = Math.cos(scatter);
   const sin = Math.sin(scatter);
   const vx = ball.vx * cos - ball.vy * sin;

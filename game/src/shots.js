@@ -1,127 +1,107 @@
-// The screenshot scenes behind ?shot=kickoff|attack|goal|end. Each one plays
-// the real match forward from a fresh world at a fixed step, with the AI
-// driving both teams (the player's team on autopilot), and freezes the exact
-// frame the screenshot takes — so every screenshot is a real render of the
-// game's own code, and the same seed always gives the same frame.
-import { PITCH } from './config.js';
-import { SCREEN_END, SCREEN_GOAL, SCREEN_PLAY, SCREEN_TITLE, createWorld, updateWorld } from './world.js';
-import { dist } from './random.js';
+import { GOAL_CELEBRATION_SECONDS, PITCH, TEAMS } from './config.js';
+import { SCREEN_END, SCREEN_GOAL, SCREEN_PLAY, createWorld, updateWorld } from './world.js';
 
 const STEP = 1 / 60;
+const LIMIT = 60 * 210;
+const NAMES = ['kickoff', 'attack', 'goal', 'end'];
 
-// Run the world forward for `seconds`, then hand it back frozen.
-function playForward(world, seconds) {
-  const steps = Math.round(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) {
-    updateWorld(world, null, STEP, null);
-    if (world.screen === SCREEN_END) break;
-  }
-  return world;
-}
-
-function startMatch(world) {
+function start(seed) {
+  const world = createWorld(seed);
   world.screen = SCREEN_PLAY;
   world.autopilot = true;
   world.hintTimer = 0;
+  return world;
 }
 
-// Kick-off: both teams in formation, ball on the centre spot, 0-0, 02:00.
+function freeze(world, name) {
+  world.capture = name;
+  return world;
+}
+
+// Scan a real match, then replay the selected frame with the same RNG stream.
+function findFrame(seed, rate) {
+  const world = start(seed);
+  let bestFrame = 0;
+  let bestScore = -Infinity;
+  for (let frame = 1; frame <= LIMIT; frame += 1) {
+    updateWorld(world, null, STEP, null);
+    const score = rate(world);
+    if (score > bestScore) {
+      bestFrame = frame;
+      bestScore = score;
+    }
+    if (world.screen === SCREEN_END) break;
+  }
+  if (!bestFrame) return null;
+  const picked = start(seed);
+  for (let frame = 0; frame < bestFrame; frame += 1) updateWorld(picked, null, STEP, null);
+  return picked;
+}
+
+function rateAttack(world) {
+  const action = world.lastAction;
+  if (world.screen !== SCREEN_PLAY || action?.type !== 'shot' || action.blocked) return -Infinity;
+  const age = world.time - action.at;
+  if (age < 0.04 || age > 0.30) return -Infinity;
+  const attack = TEAMS[action.player.team].attackSign;
+  if ((world.ball.x - action.x) * attack < 16) return -Infinity;
+  return (action.player.team === 'azure' ? 12 : 0)
+    + Math.min(34, world.ball.z) * 0.8
+    - Math.abs(age - 0.18) * 45
+    - Math.abs(world.clock - 80) * 0.13
+    - Math.abs(world.ball.y - PITCH.height / 2) * 0.024;
+}
+
+function rateGoal(world) {
+  if (world.screen !== SCREEN_GOAL) return -Infinity;
+  const age = GOAL_CELEBRATION_SECONDS - world.goalTimer;
+  if (age < 0.48 || age > 0.88) return -Infinity;
+  const gap = Math.abs(world.score.azure - world.score.crimson);
+  return (world.goalScorer ? 16 : 0)
+    + (world.goalScorerTeam === 'azure' ? 12 : 0)
+    + (world.goalDetail ? 9 : 0)
+    - gap * 3
+    - Math.abs(world.clock - 38) * 0.46
+    - Math.abs(age - 0.67) * 35;
+}
+
+function selectedScene(seed, name, rate) {
+  for (const candidate of new Set([seed, 1, 7, 12])) {
+    const world = findFrame(candidate, rate);
+    if (world) return freeze(world, name);
+  }
+  throw new Error(`No ${name} frame found in the review seeds.`);
+}
+
 export function shotKickoff(seed) {
-  const world = createWorld(seed);
-  world.screen = SCREEN_PLAY;
-  world.autopilot = true;
-  world.hintTimer = 0;
-  world.kickoffTimer = 0.2;
-  return world;
+  return freeze(start(seed), 'kickoff');
 }
 
-// Attack: play forward until Azure are bearing down on Crimson's goal —
-// the ball in the final third, near the goal mouth, travelling at the goal
-// — then freeze mid-attack. Falls back to a fixed step count so the scene
-// always lands.
 export function shotAttack(seed) {
-  const world = createWorld(seed);
-  startMatch(world);
-  const maxSteps = Math.round(60 / STEP);
-  for (let i = 0; i < maxSteps; i += 1) {
-    updateWorld(world, null, STEP, null);
-    if (world.screen !== SCREEN_PLAY) break;
-    const ball = world.ball;
-    const inFinalThird = ball.x > PITCH.width * 0.76;
-    const central = Math.abs(ball.y - PITCH.height / 2) < 150;
-    const movingAtGoal = ball.vx > 150;
-    if (inFinalThird && central && movingAtGoal) return world;
-  }
-  return world;
+  return selectedScene(seed, 'attack', rateAttack);
 }
 
-// Goal: play forward until a goal goes in, then freeze 0.9s into the
-// celebration, confetti in the air. If no goal comes in 90 seconds of play,
-// set up a shot from the edge of the box and let the real physics score it.
 export function shotGoal(seed) {
-  const world = createWorld(seed);
-  startMatch(world);
-  const maxSteps = Math.round(90 / STEP);
-  for (let i = 0; i < maxSteps; i += 1) {
-    updateWorld(world, null, STEP, null);
-    if (world.screen === SCREEN_GOAL) {
-      playForward(world, 0.9);
-      return world;
-    }
-    if (world.screen === SCREEN_END) break;
-  }
-  // Fallback: put Azure's forward on the ball at the edge of the box.
-  const fw = world.players.find((p) => p.team === 'azure' && p.role === 'fw');
-  world.ball.x = PITCH.width - 300;
-  world.ball.y = PITCH.height / 2 + 20;
-  world.ball.vx = 700;
-  world.ball.vy = -30;
-  world.ball.vz = 120;
-  if (fw) {
-    fw.x = world.ball.x - 30;
-    fw.y = world.ball.y;
-  }
-  world.lastTouchTeam = 'azure';
-  world.lastTouchPlayer = fw;
-  for (let i = 0; i < Math.round(3 / STEP); i += 1) {
-    updateWorld(world, null, STEP, null);
-    if (world.screen === SCREEN_GOAL) {
-      playForward(world, 0.9);
-      return world;
-    }
-  }
-  return world;
+  return selectedScene(seed, 'goal', rateGoal);
 }
 
-// Full time: play a whole match through and freeze on the result screen.
-// The loop runs until the match really ends (goal celebrations stretch the
-// clock past 120 seconds of play), so the frozen score is the true final.
 export function shotEnd(seed) {
-  const world = createWorld(seed);
-  startMatch(world);
-  const maxSteps = Math.round(200 / STEP);
-  for (let i = 0; i < maxSteps; i += 1) {
+  const world = start(seed);
+  for (let frame = 0; frame < LIMIT; frame += 1) {
     updateWorld(world, null, STEP, null);
-    if (world.screen === SCREEN_END) return world;
+    if (world.screen === SCREEN_END) return freeze(world, 'end');
   }
-  // Extremely defensive fallback: force the clock out.
-  world.clock = 0;
-  world.screen = SCREEN_END;
-  world.events.push({ type: 'end', time: world.time, score: { ...world.score } });
-  return world;
+  throw new Error('The review match did not finish.');
 }
 
-export function buildShotScene(name, seed) {
-  const s = seed || 1;
-  if (name === 'attack') return shotAttack(s);
-  if (name === 'goal') return shotGoal(s);
-  if (name === 'end') return shotEnd(s);
-  return shotKickoff(s);
+export function buildShotScene(name, seed = 1) {
+  const value = seed || 1;
+  if (name === 'attack') return shotAttack(value);
+  if (name === 'goal') return shotGoal(value);
+  if (name === 'end') return shotEnd(value);
+  return shotKickoff(value);
 }
 
 export function shotSceneNames() {
-  return ['kickoff', 'attack', 'goal', 'end'];
+  return [...NAMES];
 }
-
-void SCREEN_TITLE;
-void dist;

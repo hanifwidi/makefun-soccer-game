@@ -1,6 +1,8 @@
 // Synthesised sound for Sunset Strikers. No audio files are shipped: every
 // effect is built from oscillators and filtered noise through WebAudio, so
 // the game stays a handful of static files and plays offline.
+import { mulberry32 } from './random.js';
+
 export class SoundBank {
   constructor() {
     this.context = null;
@@ -21,7 +23,8 @@ export class SoundBank {
     const length = this.context.sampleRate;
     this.cheerNoise = this.context.createBuffer(1, length, this.context.sampleRate);
     const data = this.cheerNoise.getChannelData(0);
-    for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
+    const noise = mulberry32(0x676f616c);
+    for (let i = 0; i < length; i += 1) data[i] = noise() * 2 - 1;
   }
 
   toggleMute() {
