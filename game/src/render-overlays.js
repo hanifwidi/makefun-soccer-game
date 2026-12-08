@@ -1,4 +1,7 @@
-import { GAME_NAME, TEAMS } from './config.js';
+// PITCH is imported: drawAttack reads PITCH.width to decide the attack
+// side. (Round-2 fix by Muse — the handover version omitted it, so the
+// attack overlay threw ReferenceError and never drew.)
+import { GAME_NAME, PITCH, TEAMS } from './config.js';
 import { clamp } from './random.js';
 import { attackKeeper } from './render-effects.js';
 import { GOLD, INK, MUTED, label } from './render-hud.js';
